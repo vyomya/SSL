@@ -47,7 +47,7 @@ def process_segment(ytid, start, end):
 
 
 # --------------------------- RUN ON CSV ----------------------------
-CSV_PATH = "vggsound.csv"
+CSV_PATH = VGGSOUND_CSV
 
 with open(CSV_PATH) as f:
     reader = csv.reader(f)

@@ -9,7 +9,7 @@ Handles three cases for each clip of every video:
   2. NEW processed  — clip_dir exists, result.json already has new format fields
                       (video_path, audio_path, start_sec, end_sec).
                       → Skips reprocessing entirely, re-evaluates shortlist rule,
-                        adds to index.json.
+                        adds to index.json. If RECOMPUTE_MOTION, rebuilds visual_motion / visual_motion_loftr 1from the saved matches/*.npz (no re-matching).
   3. UNPROCESSED    — clip_dir does not exist or result.json is missing.
                       → Runs the full new pipeline (frames → SuperGlue → motion/audio stats
                          from original files, no clip copies saved).
