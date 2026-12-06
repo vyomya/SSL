@@ -1,4 +1,5 @@
 numpy==2.0.2
+scipy
 opencv-python==4.12.0.88
 matplotlib==3.9.4
 soundfile==0.13.1
@@ -7,3 +8,9 @@ torchaudio==2.8.0
 torchvision==0.23.0
 kornia==0.8.2
 yt-dlp
+# MultiVENT streaming
+huggingface_hub
+requests
+# optional, for the semantic checks (--tagger panns / --yolo / census --semantic)
+# panns_inference
+# ultralytics
