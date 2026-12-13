@@ -116,6 +116,8 @@ def add_recut_args(p):
     p.add_argument("--top", type=int, default=0, help="best N events by category then rank (0 = all)")
     p.add_argument("--pad", type=float, default=2.0, help="seconds of context before and after each event")
     p.add_argument("--speech", action="store_true", help="also cut speech/crowd events (left out by default)")
+    p.add_argument("--clean", action="store_true",
+                   help="no red event frame drawn on the clips (for the DOA labeller, soundloc.label)")
 
 
 def select_events(a):
@@ -166,20 +168,21 @@ def recut(a, fetch, handles=lambda shard: True):
                 rows.append(dict(e, clip="", verdict="", notes=""))
                 continue
             moved = dict(e, start=(fnum(e["start"]) or 0.0) + shift, end=(fnum(e["end"]) or 0.0) + shift)
-            row = cut_clip(a.pad, moved, src, clips_dir)
+            row = cut_clip(a.pad, moved, src, clips_dir, box=not a.clean)
             row.update(start=e["start"], end=e["end"])  # spotcheck.csv keeps chunk-relative times
             rows.append(row)
     shutil.rmtree(tmp, ignore_errors=True)
     _spotcheck_page(out, rows, a.pad)
 
 
-def cut_clip(pad, e, src, clips_dir):
-    """Padded clip of one event with a red frame while the event lasts."""
+def cut_clip(pad, e, src, clips_dir, box=True):
+    """Padded clip of one event, with a red frame while the event lasts (box=True)."""
     s0, s1 = fnum(e["start"]) or 0.0, fnum(e["end"]) or 0.0
     s = max(0.0, s0 - pad)
     name = f"{e['category'].split(':')[0]}_{e['chunk_id']}_{e['id']}.mp4"
-    vf = (f"scale=-2:'trunc(min(720,ih)/2)*2',"
-          f"drawbox=x=0:y=0:w=iw:h=ih:color=red@0.9:t=8:enable='between(t,{s0 - s:.2f},{s1 - s:.2f})'")
+    vf = "scale=-2:'trunc(min(720,ih)/2)*2'"
+    if box:
+        vf += f",drawbox=x=0:y=0:w=iw:h=ih:color=red@0.9:t=8:enable='between(t,{s0 - s:.2f},{s1 - s:.2f})'"
     try:
         media.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{s:.3f}", "-i", src, "-t", f"{(s1 - s0) + 2 * pad:.3f}",
                    "-map", "0:v:0", "-map", "0:a:0", "-vf", vf, *media.h264_args(23), "-pix_fmt", "yuv420p",

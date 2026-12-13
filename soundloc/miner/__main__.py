@@ -8,12 +8,11 @@ import argparse
 import sys
 
 from .. import media
+from ..config import CAMERA_PROFILES as PROFILES
 from . import __doc__ as MINER_DOC
 from .analyze import analyze
 from .ingest import ingest
 from .report import export
-
-PROFILES = {"gopro": dict(hfov=118.0, ignore_bottom=0.12), "handheld": dict(hfov=70.0, ignore_bottom=0.0)}
 
 
 def add_analyze_args(p):

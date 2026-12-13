@@ -83,8 +83,7 @@ def ingest(inputs, out, proxy_fps=10, proxy_w=480):
     media.run(["ffmpeg", "-y", "-v", "error", *src, "-map", "0:a:0", "-c:a", "flac", "-sample_fmt", "s32",
                os.path.join(out, "audio.flac")])
     print(f"[ingest] proxy video -> proxy.mp4 ({proxy_w}px, {proxy_fps} fps)")
-    media.run(["ffmpeg", "-y", "-v", "error", *src, "-map", "0:v:0", "-vf", f"fps={proxy_fps},scale={proxy_w}:-2",
-               "-c:v", "libx264", "-crf", "26", "-preset", "veryfast", "-an", os.path.join(out, "proxy.mp4")])
+    media.run(["ffmpeg", "-y", "-v", "error", *src, "-map", "0:v:0", "-vf", f"fps={proxy_fps},scale={proxy_w}:-2", *media.h264_args(26), "-an", os.path.join(out, "proxy.mp4")])
 
     g, t = _gyro_track(meta["inputs"], probes, durations, out)
     if g is not None:

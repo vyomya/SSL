@@ -14,3 +14,7 @@ CHECKPOINT_DIR = DATA_ROOT / "checkpoints"
 VGGSOUND_CSV = REPO_ROOT / "data" / "vggsound.csv"
 
 SUPERGLUE_SCRIPT = REPO_ROOT / "third_party" / "SuperGluePretrainedNetwork" / "match_pairs.py"
+
+# Camera defaults (event miner --profile, DOA labeller --profile): horizontal FOV, bottom fraction masked
+CAMERA_PROFILES = {"gopro": dict(hfov=118.0, ignore_bottom=0.12),      # helmet GoPro Hero 7, Wide
+                   "handheld": dict(hfov=70.0, ignore_bottom=0.0)}     # phone main camera, landscape

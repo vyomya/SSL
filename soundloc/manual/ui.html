@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Manual sound-to-object labels</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --line:#2c333d; --text:#e6e9ee; --dim:#8b95a3; --acc:#3fb950; --warn:#d29922; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); display:flex; height:100vh; }
+  #side { width:230px; border-right:1px solid var(--line); overflow:auto; }
+  #side h2 { font-size:13px; color:var(--dim); margin:12px; text-transform:uppercase; letter-spacing:.05em; }
+  .clip { padding:6px 12px; cursor:pointer; border-left:3px solid transparent; display:flex; justify-content:space-between; }
+  .clip:hover { background:var(--panel); }
+  .clip.on { border-left-color:var(--acc); background:var(--panel); }
+  .clip .st { font-size:11px; color:var(--dim); }
+  .clip .st.labelled { color:var(--acc); } .clip .st.no_source, .clip .st.skip { color:var(--warn); }
+  #main { flex:1; overflow:auto; padding:14px 18px; }
+  #stage { position:relative; display:inline-block; max-width:100%; }
+  video { display:block; max-width:100%; max-height:58vh; background:#000; }
+  canvas { position:absolute; left:0; top:0; cursor:crosshair; }
+  .row { display:flex; gap:18px; flex-wrap:wrap; margin-top:12px; }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:10px 12px; }
+  .box h3 { margin:0 0 8px; font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.05em; }
+  table { border-collapse:collapse; } td { padding:3px 8px 3px 0; vertical-align:middle; }
+  button { background:#2a313b; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:4px 10px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--dim); } button.primary { background:#238636; border-color:#2ea043; }
+  button.sel { border-color:var(--acc); color:var(--acc); }
+  .dim { color:var(--dim); font-size:12px; } input[type=text] { background:#0d1014; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:4px 6px; width:260px; }
+  #msg { margin-left:10px; color:var(--acc); }
+  #bar { display:flex; align-items:center; gap:10px; margin-top:6px; max-width:900px; } #seek { flex:1; }
+  .lab { padding:3px 0; } kbd { background:#2a313b; border-radius:3px; padding:0 4px; font-size:11px; }
+</style>
+</head>
+<body>
+<div id="side"><h2>Clips</h2><div id="clips"></div></div>
+<div id="main">
+  <div id="title" class="dim"></div>
+  <div id="stage"><video id="v" muted playsinline></video><canvas id="cv"></canvas></div>
+  <div id="bar"><button id="play">Play</button> <input type="range" id="seek" min="0" max="1" step="0.01" value="0"> <span id="tnow" class="dim">0.00 s</span></div>
+  <div class="row">
+    <div class="box"><h3>1. Listen and pick the sound</h3><table id="stems"></table>
+      <div class="dim">"Listen" plays that audio with the video. "This one" picks it as the sound you are labelling.</div></div>
+    <div class="box"><h3>2. Click its source in the video</h3>
+      <div id="src">Nothing picked. Click a box, or a spot if the source has no box.</div>
+      <div class="dim" id="az"></div>
+      <h3 style="margin-top:12px">3. When is it audible?</h3>
+      <div>from <b id="t0">0.0</b> s to <b id="t1">-</b> s
+        <button id="bt0">start = now</button> <button id="bt1">end = now</button> <button id="btall">whole clip</button></div>
+      <div style="margin-top:8px"><input type="text" id="note" placeholder="note (optional)"></div>
+      <div style="margin-top:8px"><button id="add" class="primary">Add label</button></div>
+    </div>
+    <div class="box"><h3>Labels for this clip</h3><div id="labs" class="dim">none yet</div>
+      <div style="margin-top:10px">
+        <button id="save" class="primary">Save</button>
+        <button id="nosrc">No clear source</button> <button id="skip">Skip clip</button><span id="msg"></span></div>
+      <div class="dim" style="margin-top:8px"><kbd>space</kbd> play/pause &nbsp; <kbd>,</kbd>/<kbd>.</kbd> step 0.1 s &nbsp; <kbd>n</kbd> next clip</div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const v = $("v"), cv = $("cv"), ctx = cv.getContext("2d");
+let clips = [], cur = null, C = null, T = null, audio = new Audio(), listen = "mix";
+let pick = {stem: null, track: null, point: null, t0: 0, t1: null}, labels = [];
+
+async function loadClips() {
+  clips = await (await fetch("/api/clips")).json();
+  $("clips").innerHTML = "";
+  clips.forEach(c => {
+    const d = document.createElement("div");
+    d.className = "clip" + (cur === c.id ? " on" : "");
+    d.innerHTML = `<span>${c.id.split("_")[0]} <span class="dim">${(+c.start_s).toFixed(1)} s</span></span><span class="st ${c.status}">${c.status || ""}</span>`;
+    d.onclick = () => openClip(c.id);
+    $("clips").appendChild(d);
+  });
+}
+
+async function openClip(id) {
+  cur = id;
+  const r = await (await fetch("/api/clip/" + id)).json();
+  C = r.clip; T = r.tracks;
+  labels = (r.manual && r.manual.labels) || [];
+  pick = {stem: null, track: null, point: null, t0: 0, t1: null};
+  $("title").textContent = `${id}: ${C.start_s.toFixed(1)} to ${C.end_s.toFixed(1)} s of the source, ${C.stereo}, ` +
+    `hfov ${C.hfov} deg, ${Object.keys(T.tracks || {}).length} tracks`;
+  v.src = `/files/${id}/video.mp4`;
+  setListen("mix");
+  renderStems(); renderPick(); renderLabels(); loadClips();
+}
+
+function stemFile(name) {
+  if (name === "mix") return `/files/${cur}/mix.wav`;
+  const s = (C.stems || []).find(s => s.name === name);
+  return `/files/${cur}/${s.file}`;
+}
+function setListen(name) {
+  listen = name; const t = v.currentTime, playing = !v.paused;
+  audio.pause(); audio = new Audio(stemFile(name)); audio.preload = "auto";
+  audio.addEventListener("loadedmetadata", () => { audio.currentTime = t; if (playing) audio.play(); }, {once: true});
+  renderStems();
+}
+v.addEventListener("play", () => { audio.currentTime = v.currentTime; audio.play(); });
+v.addEventListener("pause", () => audio.pause());
+v.addEventListener("seeked", () => { audio.currentTime = v.currentTime; });
+v.addEventListener("ended", () => audio.pause());
+v.addEventListener("play", () => $("play").textContent = "Pause");
+v.addEventListener("pause", () => $("play").textContent = "Play");
+v.addEventListener("timeupdate", () => { $("seek").value = v.currentTime; $("tnow").textContent = v.currentTime.toFixed(2) + " s"; });
+v.addEventListener("loadedmetadata", () => { $("seek").max = v.duration; });
+$("play").onclick = () => v.paused ? v.play() : v.pause();
+$("seek").oninput = e => { v.currentTime = +e.target.value; $("tnow").textContent = v.currentTime.toFixed(2) + " s"; };
+setInterval(() => { if (!v.paused && Math.abs(audio.currentTime - v.currentTime) > 0.08) audio.currentTime = v.currentTime; }, 250);
+
+function renderStems() {
+  const rows = [{name: "mix", text: "the original mix (stereo)", why: ""}].concat(C ? C.stems || [] : []);
+  $("stems").innerHTML = rows.map(s => `<tr>
+    <td><button class="${listen === s.name ? "sel" : ""}" onclick="setListen('${s.name}')">Listen</button></td>
+    <td><button class="${pick.stem === s.name ? "sel" : ""}" onclick="pickStem('${s.name}')">This one</button></td>
+    <td>${s.text}</td><td class="dim">${s.why || ""}${s.mask_share != null ? " · share " + s.mask_share : ""}</td></tr>`).join("");
+}
+function pickStem(n) { pick.stem = n; renderStems(); renderPick(); }
+
+// ---- boxes
+function boxesAt(t) {
+  const out = [], tol = 1.5 * (T.every || 1) / (T.fps || 30);
+  for (const [id, tr] of Object.entries(T.tracks || {})) {
+    let lo = 0, hi = tr.t.length - 1;
+    if (hi < 0) continue;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (tr.t[m] < t) lo = m + 1; else hi = m; }
+    let j = lo; if (j > 0 && Math.abs(tr.t[j - 1] - t) < Math.abs(tr.t[j] - t)) j--;
+    if (Math.abs(tr.t[j] - t) <= tol) out.push({id: +id, cls: tr.cls, b: tr.box[j]});
+  }
+  return out;
+}
+function azimuth(u) { // DCASE: + = left; pinhole with the clip's horizontal FOV, as soundloc.label.vision
+  const th = Math.tan(C.hfov * Math.PI / 360);
+  return -Math.atan((2 * u / T.width - 1) * th) * 180 / Math.PI;
+}
+function draw() {
+  requestAnimationFrame(draw);
+  if (!T || !v.videoWidth) return;
+  if (cv.width !== v.clientWidth || cv.height !== v.clientHeight) { cv.width = v.clientWidth; cv.height = v.clientHeight; }
+  const s = cv.width / T.width, t = v.currentTime;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.font = "13px system-ui"; ctx.lineWidth = 2;
+  for (const o of boxesAt(t)) {
+    const [x0, y0, x1, y1] = o.b.map(c => c * s), on = pick.track === o.id;
+    ctx.strokeStyle = on ? "#3fb950" : "rgba(255,200,0,.8)"; ctx.lineWidth = on ? 4 : 2;
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    const lbl = `#${o.id} ${o.cls}`; ctx.fillStyle = on ? "#3fb950" : "rgba(255,200,0,.9)";
+    ctx.fillRect(x0, y0 - 17, ctx.measureText(lbl).width + 8, 17); ctx.fillStyle = "#000"; ctx.fillText(lbl, x0 + 4, y0 - 4);
+  }
+  if (pick.point) {
+    const [x, y] = pick.point.map(c => c * s);
+    ctx.strokeStyle = "#3fb950"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.stroke();
+  }
+  if (pick.track != null) {
+    const o = boxesAt(t).find(o => o.id === pick.track);
+    $("az").textContent = o ? `azimuth now ${azimuth((o.b[0] + o.b[2]) / 2).toFixed(1)} deg (+ = left)` : "not on screen now";
+  }
+}
+cv.addEventListener("click", e => {
+  const r = cv.getBoundingClientRect(), s = cv.width / T.width;
+  const x = (e.clientX - r.left) / s, y = (e.clientY - r.top) / s;
+  const hit = boxesAt(v.currentTime).filter(o => x >= o.b[0] && x <= o.b[2] && y >= o.b[1] && y <= o.b[3])
+    .sort((a, b) => (a.b[2] - a.b[0]) * (a.b[3] - a.b[1]) - (b.b[2] - b.b[0]) * (b.b[3] - b.b[1]));
+  if (hit.length) { pick.track = hit[0].id; pick.cls = hit[0].cls; pick.point = null; }
+  else { pick.track = null; pick.cls = null; pick.point = [Math.round(x), Math.round(y)]; pick.point_t = +v.currentTime.toFixed(2); }
+  renderPick();
+});
+
+function renderPick() {
+  const dur = v.duration || (C ? C.end_s - C.start_s : 0);
+  if (pick.t1 == null && dur) pick.t1 = +dur.toFixed(2);
+  $("src").innerHTML = (pick.stem ? `sound: <b>${pick.stem}</b>` : `<span class="dim">no sound picked</span>`) + "<br>" +
+    (pick.track != null ? `source: <b>#${pick.track} ${pick.cls}</b> (a tracked box)`
+      : pick.point ? `source: <b>a spot</b> at x=${pick.point[0]}, azimuth ${azimuth(pick.point[0]).toFixed(1)} deg (no box)`
+      : `<span class="dim">no source clicked</span>`);
+  if (pick.track == null) $("az").textContent = "";
+  $("t0").textContent = (+pick.t0).toFixed(2); $("t1").textContent = pick.t1 == null ? "-" : (+pick.t1).toFixed(2);
+}
+v.addEventListener("loadedmetadata", () => { pick.t1 = null; renderPick(); });
+$("bt0").onclick = () => { pick.t0 = +v.currentTime.toFixed(2); renderPick(); };
+$("bt1").onclick = () => { pick.t1 = +v.currentTime.toFixed(2); renderPick(); };
+$("btall").onclick = () => { pick.t0 = 0; pick.t1 = +v.duration.toFixed(2); renderPick(); };
+$("add").onclick = () => {
+  if (!pick.stem) return flash("pick the sound first", true);
+  if (pick.track == null && !pick.point) return flash("click its source first", true);
+  if (pick.t1 <= pick.t0) return flash("end must be after start", true);
+  labels.push({stem: pick.stem, track_id: pick.track, cls: pick.cls || null, point: pick.point,
+               point_t: pick.point ? pick.point_t : null, t0: pick.t0, t1: pick.t1, note: $("note").value});
+  pick.track = null; pick.point = null; $("note").value = ""; renderPick(); renderLabels(); flash("added; Save to keep it");
+};
+function renderLabels() {
+  $("labs").innerHTML = labels.length ? labels.map((l, i) => `<div class="lab">${i + 1}. <b>${l.stem}</b> &rarr; ` +
+    (l.track_id != null ? `#${l.track_id} ${l.cls}` : `spot x=${l.point[0]}`) +
+    `, ${l.t0.toFixed(2)}-${l.t1.toFixed(2)} s ${l.note ? "· " + l.note : ""} <button onclick="labels.splice(${i},1);renderLabels()">x</button></div>`).join("")
+    : "none yet";
+}
+async function save(status) {
+  status = status || (labels.length ? "labelled" : "");
+  if (!status) return flash("add a label, or mark the clip", true);
+  const r = await fetch("/api/label/" + cur, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({status, labels: status === "labelled" ? labels : [], hfov: C.hfov, duration: v.duration})});
+  flash(r.ok ? "saved" : "save failed", !r.ok); loadClips();
+}
+$("save").onclick = () => save();
+$("nosrc").onclick = () => save("no_source");
+$("skip").onclick = () => save("skip");
+function flash(t, bad) { $("msg").textContent = t; $("msg").style.color = bad ? "#f85149" : "#3fb950"; setTimeout(() => $("msg").textContent = "", 2500); }
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === " ") { e.preventDefault(); v.paused ? v.play() : v.pause(); }
+  if (e.key === ",") v.currentTime = Math.max(0, v.currentTime - 0.1);
+  if (e.key === ".") v.currentTime = v.currentTime + 0.1;
+  if (e.key === "n") { const i = clips.findIndex(c => c.id === cur); if (i + 1 < clips.length) openClip(clips[i + 1].id); }
+});
+loadClips().then(() => clips.length && openClip(clips[0].id));
+draw();
+</script>
+</body>
+</html>

@@ -128,13 +128,28 @@ def visible_sources(top, min_p, exclude_speech=False):
     return out
 
 
+def format_tags(top):
+    """[(label, p)] -> 'Laughter 0.61; Speech 0.30', the form saved in events.csv / spotcheck.csv."""
+    return "; ".join(f"{label} {p:.2f}" for label, p in top)
+
+
+def parse_tags(text):
+    """format_tags back to [(label, p)]."""
+    out = []
+    for part in (text or "").split(";"):
+        label, _, p = part.strip().rpartition(" ")
+        if label:
+            out.append((label, float(p)))
+    return out
+
+
 def is_speech_event(event):
     """True if an events.csv row was (or may have been) confirmed by a person: the matched object was a person, or -
     for events mined before yolo_class was saved - the top sound tag is a human-voice label."""
     if event.get("yolo_class"):
         return event["yolo_class"] == "person"
-    top = (event.get("tags") or "").split(";")[0].strip().rsplit(" ", 1)[0]
-    return top in SPEECH_LABELS
+    top = parse_tags(event.get("tags"))
+    return bool(top) and top[0][0] in SPEECH_LABELS
 
 
 # ----------------------------------------------------------------------------- YOLO

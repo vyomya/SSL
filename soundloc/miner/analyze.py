@@ -108,7 +108,7 @@ def _semantic_check(c, x, sr, proxy, fps, args, yolo):
         t0, t1 = c["_t"]
         a, b = int(max(0, t0 - 0.5) * sr), int((t1 + 0.5) * sr)
         top, p = semantic.tag_clip(x[a:b].mean(1), sr)
-        c["tags"] = "; ".join(f"{label} {q:.2f}" for label, q in top)
+        c["tags"] = semantic.format_tags(top)
         c["music_p"] = semantic.music_probability(p)
         c["music"] = c["music_p"] >= args.music_thr
         c["nuisance"] = top[0][0] in semantic.NUISANCE
