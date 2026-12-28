@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Check automatic labels</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --line:#2c333d; --text:#e6e9ee; --dim:#98a2b0; --ok:#3fb950; --pick:#58a6ff; --bad:#f85149; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:1080px; margin:0 auto; padding:14px 18px 24px; }
+  header { display:flex; justify-content:space-between; gap:12px; color:var(--dim); font-size:13px; }
+  #ask { font-size:18px; margin:8px 0 10px; min-height:27px; }
+  #stage { position:relative; display:inline-block; max-width:100%; }
+  video { display:block; max-width:100%; max-height:60vh; background:#000; }
+  canvas { position:absolute; left:0; top:0; cursor:crosshair; }
+  #tl { position:relative; height:26px; background:var(--panel); border:1px solid var(--line); border-radius:4px; margin:8px 0; cursor:pointer; }
+  #span { position:absolute; top:0; bottom:0; background:rgba(63,185,80,.35); }
+  #head { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--text); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+  button { background:#2a313b; color:var(--text); border:1px solid var(--line); border-radius:5px; padding:7px 12px; cursor:pointer; font:inherit; }
+  button:hover:not(:disabled) { border-color:var(--dim); } button:disabled { opacity:.4; cursor:default; }
+  button:focus-visible { outline:2px solid var(--pick); }
+  button.chosen { border-color:var(--ok); box-shadow:inset 0 0 0 1px var(--ok); }
+  #yes { background:#1f7a35; } kbd { font:12px system-ui; color:var(--dim); margin-left:5px; }
+  input { background:#0d1014; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:6px 8px; font:inherit; flex:1; min-width:160px; }
+  .dim { color:var(--dim); font-size:13px; } #msg { color:var(--bad); }
+</style>
+</head>
+<body><main>
+  <header><span id="where"></span><span id="count"></span></header>
+  <div id="ask">Loading</div>
+  <div id="stage"><video id="v" muted playsinline></video><canvas id="cv"></canvas></div>
+  <div id="tl"><div id="span"></div><div id="head"></div></div>
+  <div class="row">
+    <button id="replay">Replay the sound<kbd>R</kbd></button><button id="play">Play / pause<kbd>space</kbd></button>
+    <button id="alone" hidden>Hear only this sound<kbd>S</kbd></button>
+    <span class="dim">Sound from <b id="t0"></b> to <b id="t1"></b> s</span>
+    <button id="b0">Start = now<kbd>[</kbd></button><button id="b1">End = now<kbd>]</kbd></button>
+  </div>
+  <div class="row">
+    <button id="yes">Correct<kbd>Y</kbd></button>
+    <button id="mine">Use the source I clicked<kbd>Enter</kbd></button>
+    <button id="off">Source not on screen<kbd>O</kbd></button>
+    <button id="none" hidden>No real sound here<kbd>N</kbd></button>
+    <button id="huh">Can't tell<kbd>U</kbd></button>
+    <span id="msg" role="status"></span>
+  </div>
+  <div class="row"><input id="note" placeholder="Note (optional), typed before you answer">
+    <button id="prev">Back<kbd>&larr;</kbd></button><button id="next">Skip for now<kbd>&rarr;</kbd></button></div>
+</main>
+<script>
+const $ = id => document.getElementById(id), v = $("v"), cv = $("cv"), ctx = cv.getContext("2d");
+let Q = [], i = 0, A = null, T = null, ans = null, audio = new Audio(), t0 = 0, t1 = 0, mine = null, stopAt = null, busy = false, solo = false;
+
+async function open(k) {
+  i = k; busy = true; mine = null; stopAt = null; solo = false; v.pause(); audio.pause(); $("msg").textContent = "";
+  const id = Q[i].id, r = await (await fetch("/api/item/" + id)).json();
+  A = r.auto; T = r.tracks; ans = r.answer;
+  const run = A.proposal;
+  [t0, t1] = ans && ans.verdict === "source" ? [ans.t0, ans.t1] : A.trim;
+  $("note").value = ans ? ans.note : "";
+  if (ans && ans.verdict === "source" && !agrees()) mine = {track_id: ans.track_id, point: ans.point, cls: ans.cls};
+  $("where").textContent = `${A.video}, ${clock(A.start_s)} to ${clock(A.end_s)}` + (A.tags.length ? ` · tagged: ${A.tags.slice(0, 3).map(t => t[0]).join(", ")}` : "");
+  $("ask").textContent = A.ask ? A.ask : run ? `Does this sound come from the green box (${run.cls} #${run.track_id})?`
+    : "The labeller gave no label here. Can you see what makes this sound? Click it.";
+  $("yes").disabled = !run;
+  v.src = `/files/${A.files || id}/video.mp4`; audio = new Audio(source());
+  $("alone").hidden = !A.sound; $("none").hidden = !A.ask;
+  marks(); busy = false;
+  await Promise.all([ready(v), ready(audio)]);
+  if (Q[i].id === id) replay();
+}
+const source = () => `/files/${A.files || Q[i].id}/${solo ? A.sound.file : "mix.wav"}`;
+const agrees = () => { const p = A.proposal; return !!(ans && p && ans.verdict === "source" && ans.track_id === p.track_id
+  && (p.track_id != null || (ans.point && Math.hypot(ans.point[0] - p.point[0], ans.point[1] - p.point[1]) < 1))); };
+const ready = m => new Promise(r => m.readyState >= 1 ? r() : m.addEventListener("loadedmetadata", r, {once: true}));
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+function marks() {
+  const same = agrees();
+  $("t0").textContent = (+t0).toFixed(1); $("t1").textContent = (+t1).toFixed(1);
+  $("mine").disabled = !mine;
+  $("mine").firstChild.textContent = mine ? `Use ${mine.track_id != null ? mine.cls + " #" + mine.track_id : "the spot I clicked"}` : "Use the source I clicked";
+  $("yes").classList.toggle("chosen", !!same); $("mine").classList.toggle("chosen", !!(ans && ans.verdict === "source" && !same));
+  $("none").classList.toggle("chosen", !!ans && ans.verdict === "no_sound");
+  if (A.sound) $("alone").firstChild.textContent = solo ? "Back to the full sound" : `Hear only: ${A.sound.name}`;
+  $("off").classList.toggle("chosen", !!ans && ans.verdict === "offscreen"); $("huh").classList.toggle("chosen", !!ans && ans.verdict === "unclear");
+  $("count").textContent = `${Q[i].noun || "Clip"} ${i + 1} of ${Q.length} · ${Q.filter(q => q.verdict).length} checked`;
+}
+function start(from) { v.currentTime = from; audio.currentTime = from; v.play().catch(() => {}); }
+function replay() { stopAt = t1 + 0.5; start(Math.max(0, t0 - 0.5)); }
+function toggle() { stopAt = null; v.paused ? v.play() : v.pause(); }
+v.addEventListener("play", () => { audio.currentTime = v.currentTime; audio.play().catch(() => { $("msg").textContent = "Press R to hear the sound"; }); });
+v.addEventListener("pause", () => audio.pause());
+v.addEventListener("ended", () => audio.pause());
+v.addEventListener("seeked", () => { audio.currentTime = v.currentTime; });
+setInterval(() => { if (!v.paused && Math.abs(audio.currentTime - v.currentTime) > 0.08) audio.currentTime = v.currentTime; }, 250);
+
+function boxesAt(t) {
+  const out = [], tol = 1.5 * (T.every || 1) / (T.fps || 30);
+  for (const [id, tr] of Object.entries(T.tracks || {})) {
+    let lo = 0, hi = tr.t.length - 1;
+    if (hi < 0) continue;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (tr.t[m] < t) lo = m + 1; else hi = m; }
+    let j = lo; if (j > 0 && Math.abs(tr.t[j - 1] - t) < Math.abs(tr.t[j] - t)) j--;
+    if (Math.abs(tr.t[j] - t) <= tol) out.push({id: +id, cls: tr.cls, b: tr.box[j]});
+  }
+  return out;
+}
+function draw() {
+  requestAnimationFrame(draw);
+  if (!T || !A || !v.videoWidth) return;
+  if (stopAt != null && !v.paused && v.currentTime >= stopAt) { stopAt = null; v.pause(); }
+  const dur = v.duration || 1;
+  $("span").style.left = 100 * t0 / dur + "%"; $("span").style.width = 100 * (t1 - t0) / dur + "%";
+  $("head").style.left = 100 * v.currentTime / dur + "%";
+  if (cv.width !== v.clientWidth || cv.height !== v.clientHeight) { cv.width = v.clientWidth; cv.height = v.clientHeight; }
+  const s = cv.width / T.width, auto = A.proposal ? A.proposal.track_id : null;
+  ctx.clearRect(0, 0, cv.width, cv.height); ctx.font = "13px system-ui";
+  for (const o of boxesAt(v.currentTime)) {
+    const [x0, y0, x1, y1] = o.b.map(c => c * s), m = mine && mine.track_id === o.id, g = o.id === auto;
+    ctx.strokeStyle = ctx.fillStyle = m ? "#58a6ff" : g ? "#3fb950" : "rgba(255,255,255,.55)"; ctx.lineWidth = m || g ? 4 : 1.5;
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    const l = `${o.cls} #${o.id}`, y = Math.max(17, y0);
+    ctx.fillRect(x0, y - 17, ctx.measureText(l).width + 8, 17); ctx.fillStyle = "#000"; ctx.fillText(l, x0 + 4, y - 4);
+  }
+  const p = A.proposal;
+  if (p && p.track_id == null && p.point && v.currentTime >= A.trim[0] && v.currentTime <= A.trim[1]) {
+    ctx.strokeStyle = "#3fb950"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(p.point[0] * s, p.point[1] * s, 26, 0, 7); ctx.stroke();
+  }
+  if (mine && mine.point) { ctx.strokeStyle = "#58a6ff"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(mine.point[0] * s, mine.point[1] * s, 11, 0, 7); ctx.stroke(); }
+}
+cv.addEventListener("click", e => {
+  const r = cv.getBoundingClientRect(), s = cv.width / T.width, x = (e.clientX - r.left) / s, y = (e.clientY - r.top) / s;
+  const area = o => (o.b[2] - o.b[0]) * (o.b[3] - o.b[1]);
+  const hit = boxesAt(v.currentTime).filter(o => x >= o.b[0] && x <= o.b[2] && y >= o.b[1] && y <= o.b[3]).sort((a, b) => area(a) - area(b))[0];
+  mine = hit ? {track_id: hit.id, cls: hit.cls, point: null} : {track_id: null, cls: "spot", point: [Math.round(x), Math.round(y)]};
+  marks();
+});
+$("tl").onclick = e => { const r = $("tl").getBoundingClientRect(); stopAt = null; v.currentTime = (e.clientX - r.left) / r.width * v.duration; };
+
+async function answer(verdict, src) {
+  if (busy) return;
+  if (verdict === "source" && t1 <= t0) return $("msg").textContent = "End must be after start";
+  busy = true;
+  const r = await fetch("/api/answer/" + Q[i].id, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({verdict, t0, t1, note: $("note").value, ...src})}).catch(() => null);
+  busy = false;
+  if (!r || !r.ok) return $("msg").textContent = "Not saved. Is the server still running?";
+  Q[i].verdict = verdict;
+  if (i + 1 < Q.length) return open(i + 1);
+  ans = {verdict, ...src}; marks(); $("ask").textContent = "That was the last one. Your answers are saved.";
+}
+const act = {
+  yes: () => { const r = A.proposal; if (r) answer("source", {track_id: r.track_id, cls: r.cls, point: r.track_id == null ? r.point : null}); },
+  mine: () => mine && answer("source", mine), off: () => answer("offscreen"), huh: () => answer("unclear"),
+  none: () => A.ask && answer("no_sound"), alone: async () => { if (!A.sound) return; solo = !solo; v.pause(); audio.pause(); audio = new Audio(source()); marks(); await ready(audio); replay(); },
+  replay, play: toggle, prev: () => i > 0 && open(i - 1), next: () => i + 1 < Q.length && open(i + 1),
+  b0: () => { t0 = +v.currentTime.toFixed(2); marks(); }, b1: () => { t1 = +v.currentTime.toFixed(2); marks(); }
+};
+for (const k in act) $(k).onclick = () => { act[k](); $(k).blur(); };
+const keys = {y: "yes", Enter: "mine", o: "off", u: "huh", n: "none", s: "alone", r: "replay", " ": "play", ArrowLeft: "prev", ArrowRight: "next", "[": "b0", "]": "b1"};
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") { if (e.key === "Enter" || e.key === "Escape") e.target.blur(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (k) { e.preventDefault(); act[k](); }
+});
+fetch("/api/queue").then(r => r.json()).then(q => { Q = q; const k = Q.findIndex(c => !c.verdict); open(k < 0 ? 0 : k); draw(); });
+</script>
+</body>
+</html>
